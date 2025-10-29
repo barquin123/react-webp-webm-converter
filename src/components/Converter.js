@@ -3,15 +3,17 @@ import JSZip from 'jszip';
 import { useDropzone } from 'react-dropzone';
 
 const Converter = () => {
-    const [selectedFiles, setSelectedFiles] = useState([]); // [{ file: File, progress: number }]
+    const [selectedFiles, setSelectedFiles] = useState([]);
     const [convertedFiles, setConvertedFiles] = useState([]);
     const [status, setStatus] = useState("");
-    const [isConverting, setIsConverting] = useState(false); // Conversion state
-    const [isConversionComplete, setIsConversionComplete] = useState(false); // Track if conversion is complete
+    const [isConverting, setIsConverting] = useState(false);
+    const [isConversionComplete, setIsConversionComplete] = useState(false);
+    const [quality, setQuality] = useState(0.85); // 💡 Add quality control
+    const MAX_DIMENSION = 4096; // 💡 Limit image size for optimization
 
     const onDrop = useCallback((acceptedFiles) => {
         const filesWithProgress = acceptedFiles.map((file) => ({ file, progress: 0 }));
-        setSelectedFiles((prevFiles) => [...prevFiles, ...filesWithProgress]);
+        setSelectedFiles((prev) => [...prev, ...filesWithProgress]);
         setConvertedFiles([]);
         setStatus(`Uploaded ${acceptedFiles.length} new file(s). Total: ${acceptedFiles.length + selectedFiles.length}`);
     }, [selectedFiles]);
@@ -22,9 +24,10 @@ const Converter = () => {
     });
 
     const removeFile = (indexToRemove) => {
-        setSelectedFiles((prevFiles) => prevFiles.filter((_, index) => index !== indexToRemove));
+        setSelectedFiles((prev) => prev.filter((_, i) => i !== indexToRemove));
     };
 
+    // ✅ Optimized image conversion
     const convertImageToWebP = (file) => {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -34,17 +37,23 @@ const Converter = () => {
                     const canvas = document.createElement("canvas");
                     const ctx = canvas.getContext("2d");
 
-                    // Set canvas dimensions to the image dimensions
-                    canvas.width = img.width;
-                    canvas.height = img.height;
+                    // ✅ Resize if image is too large
+                    let { width, height } = img;
+                    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                        const scale = Math.min(MAX_DIMENSION / width, MAX_DIMENSION / height);
+                        width *= scale;
+                        height *= scale;
+                    }
 
-                    // Disable image smoothing for lossless scaling
-                    ctx.imageSmoothingEnabled = false;
+                    canvas.width = width;
+                    canvas.height = height;
 
-                    // Draw the image onto the canvas
-                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    ctx.imageSmoothingEnabled = true; // keep smooth scaling
+                    ctx.imageSmoothingQuality = "high";
 
-                    // Convert to WebP
+                    ctx.drawImage(img, 0, 0, width, height);
+
+                    // ✅ Convert to WebP with adjustable quality
                     canvas.toBlob(
                         (blob) => {
                             if (blob) {
@@ -59,7 +68,7 @@ const Converter = () => {
                             }
                         },
                         "image/webp",
-                        1.0 // Maximum quality for WebP
+                        quality // 💡 compression quality (0.85 default)
                     );
                 };
                 img.onerror = () => reject(new Error("Failed to load image"));
@@ -78,36 +87,26 @@ const Converter = () => {
 
         setConvertedFiles([]);
         setStatus("Converting images...");
-        setIsConverting(true); // Show progress bars
-        setIsConversionComplete(false); // Reset conversion complete state
+        setIsConverting(true);
+        setIsConversionComplete(false);
 
         const converted = [];
         for (let i = 0; i < selectedFiles.length; i++) {
             try {
                 const file = selectedFiles[i].file;
-
-                setSelectedFiles((prevFiles) =>
-                    prevFiles.map((f, index) =>
-                        index === i ? { ...f, progress: 0 } : f
-                    )
-                );
-
-                for (let progress = 0; progress < 100; progress += 10) {
-                    await new Promise((resolve) => setTimeout(resolve, 50));
-                    setSelectedFiles((prevFiles) =>
-                        prevFiles.map((f, index) =>
-                            index === i ? { ...f, progress } : f
-                        )
+                for (let progress = 0; progress <= 100; progress += 10) {
+                    await new Promise((r) => setTimeout(r, 40));
+                    setSelectedFiles((prev) =>
+                        prev.map((f, idx) => (idx === i ? { ...f, progress } : f))
                     );
                 }
 
                 const webpFile = await convertImageToWebP(file);
-
                 converted.push(webpFile);
 
-                setSelectedFiles((prevFiles) =>
-                    prevFiles.map((f, index) =>
-                        index === i ? { ...f, progress: 100 } : f
+                setSelectedFiles((prev) =>
+                    prev.map((f, idx) =>
+                        idx === i ? { ...f, progress: 100 } : f
                     )
                 );
             } catch (error) {
@@ -118,21 +117,17 @@ const Converter = () => {
         setConvertedFiles(converted);
         setIsConverting(false);
         setIsConversionComplete(true);
-
-        if (converted.length > 1) {
-            setStatus("Conversion successful! Download all the files in a ZIP format.");
-        } else {
-            setStatus("Conversion successful!");
-        }
+        setStatus(
+            converted.length > 1
+                ? "Conversion successful! Download all files in a ZIP format."
+                : "Conversion successful!"
+        );
     };
 
     const downloadAllAsZip = async () => {
         const zip = new JSZip();
         const folder = zip.folder("Converted_WebP_Images");
-
-        convertedFiles.forEach((file) => {
-            folder.file(file.name, file);
-        });
+        convertedFiles.forEach((file) => folder.file(file.name, file));
 
         setStatus("Creating ZIP...");
         const zipBlob = await zip.generateAsync({ type: "blob" });
@@ -144,15 +139,15 @@ const Converter = () => {
         setStatus("ZIP file ready for download!");
     };
 
-  const downloadFile = (file) => {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(file);
-    link.download = file.name;
-    link.click();
-    URL.revokeObjectURL(link.href);
-  };
-  
-  const resetConverter = () => {
+    const downloadFile = (file) => {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        link.click();
+        URL.revokeObjectURL(link.href);
+    };
+
+    const resetConverter = () => {
         setSelectedFiles([]);
         setConvertedFiles([]);
         setStatus("");
@@ -162,10 +157,28 @@ const Converter = () => {
 
     return (
         <div className="converter">
-            {/* <img src="../../shreckson.png" alt="FE MUG" /> */}
-            <h1>WebP Converter</h1>
+            <h1>WebP Converter + Optimizer</h1>
 
-            {/* Drag and Drop Area */}
+            {/* 💡 Add Quality Control */}
+            {!isConverting && !isConversionComplete && (
+                <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+                    <label htmlFor="quality" style={{ fontWeight: 'bold' }}>
+                        Image Quality: {Math.round(quality * 100)}%
+                    </label>
+                    <input
+                        type="range"
+                        id="quality"
+                        min="0.5"
+                        max="1"
+                        step="0.05"
+                        value={quality}
+                        onChange={(e) => setQuality(parseFloat(e.target.value))}
+                        style={{ width: '200px', marginLeft: '10px' }}
+                    />
+                </div>
+            )}
+
+            {/* Dropzone */}
             {!isConverting && !isConversionComplete && (
                 <div
                     {...getRootProps()}
@@ -181,16 +194,16 @@ const Converter = () => {
                     {isDragActive ? (
                         <p>Drop the files here...</p>
                     ) : (
-                        <p>Drag & drop some files here, or click to select files</p>
+                        <p>Drag & drop images here, or click to select</p>
                     )}
                 </div>
             )}
 
-            {/* List Uploaded Files */}
+            {/* File list */}
             {selectedFiles.length > 0 && (
                 <div className="file-list">
                     <h3>Uploaded Files:</h3>
-                    <ul style={{ paddingLeft: '0' }}>
+                    <ul style={{ paddingLeft: 0 }}>
                         {selectedFiles.map((fileObj, index) => (
                             <li key={index} style={{ display: 'flex', alignItems: 'center', marginBottom: '10px' }}>
                                 <span style={{ flex: 1 }}>{fileObj.file.name}</span>
@@ -241,28 +254,27 @@ const Converter = () => {
                 <button
                     onClick={convertToWebP}
                     style={{
-                        marginTop: '10px',
                         background: '#014599',
-                        border: 'none',
                         color: '#fff',
                         padding: '15px',
-                        display: 'block',
-                        margin: '0 auto',
                         width: '200px',
                         fontSize: '16px',
-                        transition: 'background-color 0.3s',
+                        border: 'none',
+                        cursor: 'pointer',
+                        display: 'block',
+                        margin: '20px auto',
                     }}
-                    onMouseEnter={(e) => e.target.style.backgroundColor = '#0b1b5c'}
-                    onMouseLeave={(e) => e.target.style.backgroundColor = '#014599'}
                 >
                     CONVERT
                 </button>
             )}
+
             <p style={{ fontWeight: 'bold' }}>{status}</p>
 
-            {/* Show "Download All as ZIP" button if there are multiple files */}
+            {/* Download Buttons */}
             {convertedFiles.length > 1 && (
-                <button onClick={downloadAllAsZip}
+                <button
+                    onClick={downloadAllAsZip}
                     style={{
                         background: '#28a745',
                         border: 'none',
@@ -273,16 +285,16 @@ const Converter = () => {
                         display: 'block',
                         margin: '20px auto',
                     }}
-                    onMouseEnter={(e) => e.target.style.backgroundColor = '#1f8a38'}
-                    onMouseLeave={(e) => e.target.style.backgroundColor = '#28a745'}
-                >Download Files (ZIP)</button>
+                >
+                    Download Files (ZIP)
+                </button>
             )}
 
-            {/* Show individual downloads if only one file is converted */}
             {convertedFiles.length === 1 && (
                 <div className="converted-files">
                     <p>{convertedFiles[0].name}</p>
-                    <button onClick={() => downloadFile(convertedFiles[0])}
+                    <button
+                        onClick={() => downloadFile(convertedFiles[0])}
                         style={{
                             background: '#28a745',
                             border: 'none',
@@ -293,18 +305,16 @@ const Converter = () => {
                             display: 'block',
                             margin: '20px auto',
                         }}
-                        onMouseEnter={(e) => e.target.style.backgroundColor = '#1f8a38'}
-                        onMouseLeave={(e) => e.target.style.backgroundColor = '#28a745'}
-                    >Download</button>
+                    >
+                        Download
+                    </button>
                 </div>
             )}
 
-            {/* Reset Button */}
             {isConversionComplete && (
                 <button
                     onClick={resetConverter}
                     style={{
-                        marginTop: '20px',
                         background: '#d50404',
                         border: 'none',
                         color: '#fff',
@@ -314,8 +324,6 @@ const Converter = () => {
                         display: 'block',
                         margin: '20px auto',
                     }}
-                    onMouseEnter={(e) => e.target.style.backgroundColor = '#bc0303'}
-                    onMouseLeave={(e) => e.target.style.backgroundColor = '#d50404'}
                 >
                     Convert Again?
                 </button>
