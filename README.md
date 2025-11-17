@@ -1,5 +1,5 @@
 # WebP Converter - React JS
-[https://fe-webp-converter.netlify.app/](https://webp-webm-convert.netlify.app/)
+[https://webp-webm-convert.netlify.app/](https://webp-webm-convert.netlify.app/)
 
 ## credits
 [Edwin Amandoron](https://www.linkedin.com/in/edwin-amandoron-732999209/) - created the lossless webp converter
